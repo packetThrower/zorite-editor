@@ -4926,8 +4926,13 @@ impl EditorState {
         // row (= the top of the next one). Up: just above the current row's top
         // — robust to the row above having a different height (e.g. a heading),
         // since it doesn't depend on the current row's height.
+        // Down probes a little INSIDE the next row, not its exact top: that
+        // top is a sum of f32 row heights added in another order than
+        // `line_tops`, so it can round to just above the boundary, name the
+        // caret's own row again and leave Down stuck on a wrapped line's last
+        // row.
         let target_y = if dir >= 0 {
-            global_y + cur_lh
+            global_y + cur_lh + px(0.5)
         } else {
             global_y - px(1.)
         };
@@ -7940,6 +7945,39 @@ mod tests {
             last = now;
         }
         assert_eq!(stops, rows, "Up skipped rows of the wrapped line");
+    }
+
+    /// Down from a wrapped line's last row reaches the line below at every
+    /// font size and document position. The row's bottom edge is a sum of f32
+    /// heights; at some sizes it rounded to just inside the row, and Down
+    /// landed where it started.
+    #[gpui::test]
+    fn arrow_down_leaves_the_last_row_of_a_wrapped_line(cx: &mut gpui::TestAppContext) {
+        let line = "Some words that wrap around the editor width. ".repeat(40);
+        for rem in [14., 16., 17., 18., 19.] {
+            for heads in [0, 1, 3, 7] {
+                let text = format!("{}{line}\n\ntail", "head\n".repeat(heads));
+                let window = cx.add_window(|window, cx| {
+                    window.set_rem_size(px(rem));
+                    EditorState::new(window, cx).with_text(&text)
+                });
+                paint(window, cx);
+                let line_end = heads * 5 + line.len();
+                let now = window
+                    .update(cx, |e, window, cx| {
+                        assert!(e.row_span(heads) > 2, "the long line must wrap");
+                        e.move_to(line_end, cx);
+                        e.down(&super::Down, window, cx);
+                        e.cursor_offset()
+                    })
+                    .unwrap();
+                assert_eq!(
+                    now,
+                    line_end + 1,
+                    "Down stuck at {rem}px with {heads} lines above"
+                );
+            }
+        }
     }
 
     fn last_offset(
