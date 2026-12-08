@@ -123,7 +123,9 @@ works on macOS, Windows, and Linux): backspace/delete/enter; arrows,
 home/end; `shift-` + any movement to extend the selection;
 `alt-left`/`alt-right` and `ctrl-left`/`ctrl-right` (± `shift`) word-wise;
 `alt-`/`ctrl-backspace` and `alt-`/`ctrl-delete` delete a word;
-`ctrl-home`/`ctrl-end` (± `shift`) document start/end; `cmd-a` select all;
+`ctrl-home`/`ctrl-end` (± `shift`) document start/end; on macOS also
+`cmd-left`/`cmd-right` (± `shift`) line start/end and `cmd-up`/`cmd-down`
+(± `shift`) document start/end; `cmd-a` select all;
 `cmd-c`/`cmd-x`/`cmd-v`; `cmd-z` undo, `cmd-shift-z`/`ctrl-y` redo;
 `tab`/`shift-tab` indent/outdent; `cmd-b`/`cmd-i`/`cmd-u`/`cmd-e`/
 `cmd-shift-x` bold/italic/underline (`<u>`)/inline-code/strikethrough;
