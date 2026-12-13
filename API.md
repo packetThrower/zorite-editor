@@ -136,8 +136,11 @@ with none, the caret's line — a math block, table or code fence whole);
 `cmd-shift-d` duplicates every line the selection touches;
 `alt-shift-up`/`alt-shift-down` move those lines past the neighbouring block
 (both treat blocks as the gutter grip drags them);
-`ctrl-cmd-space` character palette; `escape` dismisses the built-in
-right-click menus.
+`alt-up` extends the selection to the next enclosing unit (word, the inside
+then the whole of a bracket / quote / Markdown pair, the line's text, the
+paragraph or a code fence's body then the fence, the document) and
+`alt-down` steps back through those; `ctrl-cmd-space` character palette;
+`escape` dismisses the built-in right-click menus.
 
 Typing `*`, `` ` ``, `(`, `[` or `{` over a one-line selection wraps it in
 the pair (`*`/`` ` `` with themselves) and keeps the text selected, so `*`

@@ -192,6 +192,7 @@ equivalent.
 | `cmd-←` / `cmd-→` | start / end of the line (as `home` / `end`) |
 | `cmd-↑` / `cmd-↓`, `ctrl-home` / `ctrl-end` | start / end of the document |
 | `shift-` + any move | extend selection |
+| `alt-↑` / `alt-↓` | extend / shrink selection: word → inside a pair → the pair → line text → paragraph or code fence → document |
 | `cmd-a` | select all |
 | `cmd-b` / `cmd-i` / `cmd-u` / `cmd-e` | bold / italic / underline (`<u>`) / inline code (toggle on selection) |
 | `cmd-shift-x` / `cmd-shift-h` | strikethrough / `==highlight==` (toggle on selection) |
