@@ -1621,6 +1621,32 @@ impl Element for EditorElement {
                     }
                     outline.push(bullet_x);
                 }
+                // A continuation line keeps its ancestors' guides running and
+                // ends any deeper item's, but stays inside its own item: its
+                // bullet stays on the outline for the item's later children.
+                Some(LineMark::Hang {
+                    bullet_x, color, ..
+                }) => {
+                    while outline.last().is_some_and(|&x| x > bullet_x) {
+                        outline.pop();
+                    }
+                    let guide = Hsla {
+                        a: color.a * 0.5,
+                        ..color
+                    };
+                    for &gx in outline.iter().filter(|&&x| x < bullet_x) {
+                        let g = gx + px(3.);
+                        let g = if rtl.is_some() {
+                            rtl_marker_x(content_w, g, px(1.))
+                        } else {
+                            g
+                        };
+                        window.paint_quad(fill(
+                            Bounds::new(point(origin.x + g, origin.y), size(px(1.), *lh)),
+                            guide,
+                        ));
+                    }
+                }
                 _ => outline.clear(),
             }
             // Windowed paint: a line fully outside the window's viewport paints
@@ -3082,6 +3108,9 @@ fn shape_document(
     // line of the alert gets the kind's bar color.
     let mut alert_run: Option<Hsla> = None;
     let mut y_acc = px(0.);
+    // Per list/task line: (source prefix length, painted text inset), so a
+    // continuation line below can sit under its item's text.
+    let mut item_insets: Vec<Option<(usize, Pixels, Pixels)>> = vec![None; lines.len()];
     for (idx, &line) in lines.iter().enumerate() {
         let line_end = line_start + line.len();
         // Running top of this line — mirrors the prepaint `line_tops` walk
@@ -3456,6 +3485,8 @@ fn shape_document(
                     box_w + px(LIST_TEXT_GAP) + px(LIST_LEVEL_PER_SPACE) * tab_indent as f32;
                 let bullet_x = level * depth;
                 let text_inset = bullet_x + box_w + px(LIST_TEXT_GAP);
+                item_insets[idx] =
+                    markdown_syntax::list_prefix(line).map(|(p, ..)| (p, bullet_x, text_inset));
                 Some((
                     plen,
                     LineMark::Check {
@@ -3493,6 +3524,7 @@ fn shape_document(
                     + px(LIST_LEVEL_PER_SPACE) * tab_indent as f32;
                 let bullet_x = step * depth;
                 let text_inset = bullet_x + glyph_w + px(LIST_TEXT_GAP);
+                item_insets[idx] = Some((plen, bullet_x, text_inset));
                 Some((
                     plen,
                     LineMark::List {
@@ -3505,7 +3537,37 @@ fn shape_document(
                     },
                 ))
             } else {
-                None
+                // A continuation line of a list item (Shift+Enter, #227):
+                // hide its leading spaces and start the text where its item's
+                // text starts, not at the raw spaces' width.
+                let ws = line.len() - line.trim_start_matches([' ', '\t']).len();
+                let mut owner = None;
+                if ws > 0 && !line.trim().is_empty() {
+                    for k in (0..idx).rev() {
+                        if lines[k].trim().is_empty() {
+                            break;
+                        }
+                        match item_insets[k] {
+                            Some((p, bullet_x, text_inset)) if p <= ws => {
+                                owner = Some((bullet_x, text_inset));
+                                break;
+                            }
+                            Some(_) => {}
+                            None if lines[k].starts_with([' ', '\t']) => {}
+                            None => break,
+                        }
+                    }
+                }
+                owner.map(|(bullet_x, text_inset)| {
+                    (
+                        ws,
+                        LineMark::Hang {
+                            bullet_x,
+                            text_inset,
+                            color: st.quote,
+                        },
+                    )
+                })
             }
         } else {
             None

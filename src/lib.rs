@@ -7085,6 +7085,13 @@ enum LineMark {
         /// Fill for a done box (the host's link/accent color; white check on top).
         accent: Hsla,
     },
+    /// A list item's continuation line (Shift+Enter): nothing painted; its
+    /// leading spaces hide and the text sits at its item's `text_inset`.
+    Hang {
+        bullet_x: Pixels,
+        text_inset: Pixels,
+        color: Hsla,
+    },
     /// Thematic break (`---`): a full-width muted divider painted in place of the
     /// source; the line has no body text (reveal-on-caret shows the raw `---`).
     Rule(Hsla),
@@ -7096,7 +7103,9 @@ impl LineMark {
         match self {
             LineMark::Quote { .. } => px(QUOTE_INSET),
             LineMark::Alert { text_inset, .. } => text_inset,
-            LineMark::List { text_inset, .. } | LineMark::Check { text_inset, .. } => text_inset,
+            LineMark::List { text_inset, .. }
+            | LineMark::Check { text_inset, .. }
+            | LineMark::Hang { text_inset, .. } => text_inset,
             LineMark::Rule(_) => px(0.),
         }
     }
@@ -8168,6 +8177,42 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(got, want, "Shift+Enter in {text:?} at {at}");
+        }
+    }
+
+    /// In WYSIWYG a Shift+Enter continuation line's text starts exactly
+    /// where its item's text does — after the painted bullet, number or
+    /// checkbox — not at the raw spaces' width.
+    #[gpui::test]
+    fn continuation_lines_line_up_with_their_item_text(cx: &mut gpui::TestAppContext) {
+        for text in [
+            "- item\n  more",
+            "1. item\n   more",
+            "- [ ] item\n  more",
+            "- a\n  - item\n    more",
+        ] {
+            let window = painted_editor(text, cx);
+            window
+                .update(cx, |e, _, cx| {
+                    e.set_markdown_style(crate::markdown_syntax::tests::test_style(), cx);
+                    // Caret off both lines, so neither reveals its raw source.
+                    e.move_to(0, cx);
+                })
+                .unwrap();
+            paint(window, cx);
+            let x = |off: usize, cx: &mut gpui::TestAppContext| {
+                window
+                    .update(cx, |e, _, _| e.bounds_for_offset(off))
+                    .unwrap()
+                    .expect("painted")
+                    .left()
+            };
+            let item = x(text.rfind("item").unwrap(), cx);
+            let more = x(text.rfind("more").unwrap(), cx);
+            assert!(
+                (f32::from(item) - f32::from(more)).abs() < 0.5,
+                "{text:?}: item text at {item:?}, continuation at {more:?}"
+            );
         }
     }
 
