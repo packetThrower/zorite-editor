@@ -52,6 +52,7 @@ mod tables;
 use tables::*;
 
 mod element;
+mod expand_selection;
 use element::*;
 
 /// Key context the editing actions are scoped to (so they only fire while an
@@ -76,6 +77,8 @@ actions!(
         SelectAll,
         Newline,
         SoftNewline,
+        ExtendSelection,
+        ShrinkSelection,
         Paste,
         Copy,
         Cut,
@@ -130,6 +133,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Newline, ctx),
         KeyBinding::new("shift-enter", SoftNewline, ctx),
         KeyBinding::new("ctrl-enter", SoftNewline, ctx),
+        // IntelliJ's Extend / Shrink Selection keys (its macOS set; `ctrl-w`,
+        // its Windows/Linux key, is the host's Close Tab).
+        KeyBinding::new("alt-up", ExtendSelection, ctx),
+        KeyBinding::new("alt-down", ShrinkSelection, ctx),
         KeyBinding::new("tab", Indent, ctx),
         KeyBinding::new("shift-tab", Outdent, ctx),
         KeyBinding::new("cmd-a", SelectAll, ctx),
@@ -923,6 +930,10 @@ pub struct EditorState {
     /// The target x for vertical (Up/Down) movement, so the caret keeps its
     /// column across short lines. `Some` only during a run of Up/Down.
     goal_x: Option<Pixels>,
+    /// Extend Selection's earlier selections, for Shrink, and the selection
+    /// it last set: any other change of selection starts a fresh run.
+    expand_history: Vec<Range<usize>>,
+    expanded_to: Option<Range<usize>>,
     /// Spans to underline (misspellings, etc.), set by the host via
     /// [`Self::set_diagnostics`].
     diagnostics: Vec<Diagnostic>,
@@ -1189,6 +1200,8 @@ impl EditorState {
             last_edit_keystroke: false,
             tab_indent: 4,
             goal_x: None,
+            expand_history: Vec::new(),
+            expanded_to: None,
             diagnostics: Vec::new(),
             diagnostic_style: DiagnosticStyle::default(),
             markdown_style: None,
@@ -2685,6 +2698,35 @@ impl EditorState {
             end = start;
         }
         None
+    }
+
+    /// Alt+Up: grow the selection to the next enclosing unit — word, a pair's
+    /// inside then the pair, the line's text, the paragraph or code fence,
+    /// the document (IntelliJ's Extend Selection).
+    fn extend_selection(&mut self, _: &ExtendSelection, _: &mut Window, cx: &mut Context<Self>) {
+        let sel = self.selected_range.clone();
+        if self.expanded_to.as_ref() != Some(&sel) {
+            self.expand_history.clear();
+        }
+        if let Some(next) = expand_selection::expand(&self.content, sel.clone()) {
+            self.expand_history.push(sel);
+            self.selected_range = next.clone();
+            self.selection_reversed = false;
+            self.expanded_to = Some(next);
+            cx.notify();
+        }
+    }
+
+    /// Alt+Down: step back through the selections Extend grew from.
+    fn shrink_selection(&mut self, _: &ShrinkSelection, _: &mut Window, cx: &mut Context<Self>) {
+        if self.expanded_to.as_ref() == Some(&self.selected_range)
+            && let Some(prev) = self.expand_history.pop()
+        {
+            self.selected_range = prev.clone();
+            self.selection_reversed = false;
+            self.expanded_to = Some(prev);
+            cx.notify();
+        }
     }
 
     /// Shift+Enter / Ctrl+Enter: a new line that stays inside the current
@@ -5869,6 +5911,8 @@ impl Render for EditorState {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::soft_newline))
+            .on_action(cx.listener(Self::extend_selection))
+            .on_action(cx.listener(Self::shrink_selection))
             .on_key_down(cx.listener(Self::surround_on_type))
             .on_action(cx.listener(Self::bold))
             .on_action(cx.listener(Self::italic))
@@ -8187,6 +8231,37 @@ mod tests {
                 "Backspace in {text:?} at {at}"
             );
         }
+    }
+
+    /// Alt+Up grows the selection and Alt+Down retraces it; moving the
+    /// caret in between starts over.
+    #[gpui::test]
+    fn alt_up_extends_and_alt_down_shrinks(cx: &mut gpui::TestAppContext) {
+        cx.update(super::bind_keys);
+        let window = cx.add_window(|window, cx| {
+            let e = EditorState::new(window, cx).with_text("call(one two) end");
+            e.focus(window, cx);
+            e
+        });
+        window.update(cx, |e, _, cx| e.move_to(6, cx)).unwrap();
+        let sel = |cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |e, _, _| {
+                    e.content[e.selected_range.clone()].to_string()
+                })
+                .unwrap()
+        };
+        cx.simulate_keystrokes(window.into(), "alt-up");
+        assert_eq!(sel(cx), "one");
+        cx.simulate_keystrokes(window.into(), "alt-up alt-up");
+        assert_eq!(sel(cx), "(one two)");
+        cx.simulate_keystrokes(window.into(), "alt-down");
+        assert_eq!(sel(cx), "one two");
+        cx.simulate_keystrokes(window.into(), "alt-down alt-down");
+        assert_eq!(sel(cx), "", "back to the caret");
+        window.update(cx, |e, _, cx| e.move_to(15, cx)).unwrap();
+        cx.simulate_keystrokes(window.into(), "alt-up");
+        assert_eq!(sel(cx), "end");
     }
 
     /// The real key path: Shift+Enter is bound, and typing `(` or `*` over a
