@@ -37,11 +37,11 @@ use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, ClipboardItem, Context, Corners, CursorStyle, Edges,
     Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Font, FontWeight, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, PathBuilder, Pixels,
-    Point, Render, RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Style,
-    Styled, TextRun, UTF16Selection, Window, WrappedLine, actions, div, fill, hsla, point, px,
-    relative, rgb, rgba, size,
+    InspectorElementId, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement,
+    PathBuilder, Pixels, Point, Render, RenderImage, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Style, Styled, TextRun, UTF16Selection, Window, WrappedLine,
+    actions, div, fill, hsla, point, px, relative, rgb, rgba, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -75,6 +75,7 @@ actions!(
         SelectDown,
         SelectAll,
         Newline,
+        SoftNewline,
         Paste,
         Copy,
         Cut,
@@ -127,6 +128,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-up", SelectUp, ctx),
         KeyBinding::new("shift-down", SelectDown, ctx),
         KeyBinding::new("enter", Newline, ctx),
+        KeyBinding::new("shift-enter", SoftNewline, ctx),
+        KeyBinding::new("ctrl-enter", SoftNewline, ctx),
         KeyBinding::new("tab", Indent, ctx),
         KeyBinding::new("shift-tab", Outdent, ctx),
         KeyBinding::new("cmd-a", SelectAll, ctx),
@@ -2450,6 +2453,30 @@ impl EditorState {
                 cx.emit(EditorEvent::Changed);
                 return;
             }
+            // Backspace right after an empty item's marker, or at the start
+            // of a Shift+Enter continuation line (#227), removes the marker /
+            // indent and the line break in one press, landing at the end of
+            // the line above. An item with text keeps the char-wise delete.
+            let line_start = self.content[..off].rfind('\n').map_or(0, |i| i + 1);
+            let line_end = self.content[off..]
+                .find('\n')
+                .map_or(self.content.len(), |i| off + i);
+            let line = &self.content[line_start..line_end];
+            let before = &self.content[line_start..off];
+            let empty_item = markdown_syntax::list_prefix(line).is_some_and(|(prefix_len, ..)| {
+                let content = markdown_syntax::task_prefix(line).map_or(prefix_len, |(l, ..)| l);
+                off - line_start == content && line[content..].trim().is_empty()
+            });
+            let continuation_start = !before.is_empty()
+                && before.trim().is_empty()
+                && markdown_syntax::list_prefix(line).is_none()
+                && self.list_item_owning(line_start).is_some();
+            if empty_item || continuation_start {
+                let from = line_start.saturating_sub(1);
+                self.replace_range(from..off, "", cx);
+                cx.emit(EditorEvent::Changed);
+                return;
+            }
             // Backspacing from the line below a property panel joins as
             // usual — but the caret would land inside the panel and reveal
             // its raw `key:: value` source. Seat the in-place form after the
@@ -2597,19 +2624,8 @@ impl EditorState {
                 let task = markdown_syntax::task_prefix(line);
                 let content_start = task.map_or(prefix_len, |(l, ..)| l);
                 let empty = line.get(content_start..).unwrap_or("").trim().is_empty();
-                let cont = if empty {
-                    None
-                } else {
-                    let ws = &line[..indent];
-                    let bullet = line.as_bytes()[indent] as char;
-                    Some(if task.is_some() {
-                        format!("\n{ws}{bullet} [ ] ")
-                    } else if ordered {
-                        format!("\n{ws}{}. ", num + 1)
-                    } else {
-                        format!("\n{ws}{bullet} ")
-                    })
-                };
+                let cont =
+                    (!empty).then(|| next_item_marker(line, indent, ordered, num, task.is_some()));
                 match cont {
                     // Empty item: clear the marker, leaving an empty line.
                     None => {
@@ -2620,8 +2636,114 @@ impl EditorState {
                 }
                 return;
             }
+            // A continuation line inside an item (Shift+Enter, #227): Enter
+            // opens the item's next sibling. A blank continuation line turns
+            // into it rather than leaving an indented empty line behind.
+            if let Some(item) = self.list_item_owning(line_start) {
+                let (_, indent, ordered, num) =
+                    markdown_syntax::list_prefix(&item).expect("an item line");
+                let task = markdown_syntax::task_prefix(&item).is_some();
+                let marker = next_item_marker(&item, indent, ordered, num, task);
+                if line.trim().is_empty() {
+                    self.selected_range = line_start..line_end;
+                    self.replace_text_in_range(None, &marker[1..], window, cx);
+                } else {
+                    self.replace_text_in_range(None, &marker, window, cx);
+                }
+                return;
+            }
         }
         self.replace_text_in_range(None, "\n", window, cx);
+    }
+
+    /// The list item a continuation line belongs to: walking up, the first
+    /// item whose text column the line's indent reaches. None for an
+    /// unindented line, or when a blank or unindented line comes first.
+    fn list_item_owning(&self, line_start: usize) -> Option<String> {
+        let line_end = self.content[line_start..]
+            .find('\n')
+            .map_or(self.content.len(), |i| line_start + i);
+        let line = &self.content[line_start..line_end];
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if indent == 0 {
+            return None;
+        }
+        let mut end = line_start;
+        while end > 0 {
+            let start = self.content[..end - 1].rfind('\n').map_or(0, |i| i + 1);
+            let prev = &self.content[start..end - 1];
+            if prev.trim().is_empty() {
+                return None;
+            }
+            match markdown_syntax::list_prefix(prev) {
+                Some((prefix_len, ..)) if prefix_len <= indent => return Some(prev.to_string()),
+                // A deeper item, or another continuation line: keep looking.
+                Some(_) => {}
+                None if prev.starts_with([' ', '\t']) => {}
+                None => return None,
+            }
+            end = start;
+        }
+        None
+    }
+
+    /// Shift+Enter / Ctrl+Enter: a new line that stays inside the current
+    /// list item (#227) — no new marker, indented to the item's text (past
+    /// `- ` / `1. `), or to the current line's indent on a continuation line.
+    /// Elsewhere it's a plain newline.
+    fn soft_newline(&mut self, _: &SoftNewline, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.selected_range.start;
+        let line_start = self.content[..start].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = self.content[line_start..]
+            .find('\n')
+            .map_or(self.content.len(), |i| line_start + i);
+        let line = &self.content[line_start..line_end];
+        let indent = match markdown_syntax::list_prefix(line) {
+            // Keep the item's own indent characters, then pad past its marker.
+            Some((prefix_len, indent, ..)) => {
+                format!("{}{}", &line[..indent], " ".repeat(prefix_len - indent))
+            }
+            None => line[..line.len() - line.trim_start_matches([' ', '\t']).len()].to_string(),
+        };
+        self.replace_text_in_range(None, &format!("\n{indent}"), window, cx);
+    }
+
+    /// Typing a pairing character over a one-line selection wraps it instead
+    /// of replacing it (#228): `*` / `` ` `` with themselves, `(` `[` `{` with
+    /// their closer. The text stays selected, so `*` twice makes `**bold**`.
+    fn surround_on_type(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let m = &event.keystroke.modifiers;
+        if m.control || m.platform || m.function {
+            return;
+        }
+        if let Some(open) = event.keystroke.key_char.as_deref()
+            && self.surround(open, cx)
+        {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Wrap the selection in `open` and its closer; false (and nothing done)
+    /// if `open` doesn't pair or the selection is empty, multi-line, or
+    /// mid-composition.
+    fn surround(&mut self, open: &str, cx: &mut Context<Self>) -> bool {
+        let close = match open {
+            "*" | "`" => open,
+            "(" => ")",
+            "[" => "]",
+            "{" => "}",
+            _ => return false,
+        };
+        let sel = self.selected_range.clone();
+        if sel.is_empty() || self.marked_range.is_some() || self.content[sel.clone()].contains('\n')
+        {
+            return false;
+        }
+        let text = format!("{open}{}{close}", &self.content[sel.clone()]);
+        self.splice(sel.clone(), text, sel.start + 1..sel.end + 1);
+        cx.emit(EditorEvent::Changed);
+        cx.notify();
+        true
     }
 
     /// Toggle an inline wrapping marker (`**` bold, `*` italic, `` ` `` code)
@@ -5686,6 +5808,21 @@ impl Focusable for EditorState {
     }
 }
 
+/// `\n` plus the marker that opens the item after `line` (a list line whose
+/// marker starts at `indent`): the same bullet, the next number, or an
+/// unchecked task box.
+fn next_item_marker(line: &str, indent: usize, ordered: bool, num: u32, task: bool) -> String {
+    let ws = &line[..indent];
+    let bullet = line.as_bytes()[indent] as char;
+    if task {
+        format!("\n{ws}{bullet} [ ] ")
+    } else if ordered {
+        format!("\n{ws}{}. ", num + 1)
+    } else {
+        format!("\n{ws}{bullet} ")
+    }
+}
+
 impl EventEmitter<EditorEvent> for EditorState {}
 
 impl Render for EditorState {
@@ -5731,6 +5868,8 @@ impl Render for EditorState {
             .on_action(cx.listener(Self::select_doc_end))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::soft_newline))
+            .on_key_down(cx.listener(Self::surround_on_type))
             .on_action(cx.listener(Self::bold))
             .on_action(cx.listener(Self::italic))
             .on_action(cx.listener(Self::underline))
@@ -7960,6 +8099,150 @@ mod tests {
     /// font size and document position. The row's bottom edge is a sum of f32
     /// heights; at some sizes it rounded to just inside the row, and Down
     /// landed where it started.
+    /// Shift+Enter keeps writing inside the list item (#227): no new marker,
+    /// indented to the item's text — or to a continuation line's indent —
+    /// and splitting the line mid-way carries the rest down. Elsewhere it's a
+    /// plain newline.
+    #[gpui::test]
+    fn soft_newline_continues_the_list_item(cx: &mut gpui::TestAppContext) {
+        let cases = [
+            ("- item", 6, "- item\n  "),
+            ("  - nested", 10, "  - nested\n    "),
+            ("1. first", 8, "1. first\n   "),
+            ("- [ ] task", 10, "- [ ] task\n  "),
+            ("- a\n  \\+ cont", 13, "- a\n  \\+ cont\n  "),
+            ("- foo bar", 6, "- foo \n  bar"),
+            ("plain", 5, "plain\n"),
+        ];
+        for (text, at, want) in cases {
+            let window = cx.add_window(|window, cx| EditorState::new(window, cx).with_text(text));
+            let got = window
+                .update(cx, |e, window, cx| {
+                    e.move_to(at, cx);
+                    e.soft_newline(&super::SoftNewline, window, cx);
+                    e.text().to_string()
+                })
+                .unwrap();
+            assert_eq!(got, want, "Shift+Enter in {text:?} at {at}");
+        }
+    }
+
+    /// Enter on a Shift+Enter continuation line opens the item's next
+    /// sibling (same bullet / next number / new task box); a blank
+    /// continuation line becomes that item. Outside a list, plain newline.
+    #[gpui::test]
+    fn enter_after_a_continuation_line_opens_the_next_item(cx: &mut gpui::TestAppContext) {
+        let cases = [
+            ("- a\n  more", "- a\n  more\n- "),
+            ("3. a\n   more", "3. a\n   more\n4. "),
+            ("- [x] a\n  more", "- [x] a\n  more\n- [ ] "),
+            ("- a\n  - b\n  back in a", "- a\n  - b\n  back in a\n- "),
+            (
+                "- a\n    - b\n      in b",
+                "- a\n    - b\n      in b\n    - ",
+            ),
+            ("- a\n  ", "- a\n- "),
+            ("- a\n\n  code", "- a\n\n  code\n"),
+            ("para\n  indented", "para\n  indented\n"),
+        ];
+        for (text, want) in cases {
+            let window = cx.add_window(|window, cx| EditorState::new(window, cx).with_text(text));
+            let got = window
+                .update(cx, |e, window, cx| {
+                    e.move_to(text.len(), cx);
+                    e.newline(&super::Newline, window, cx);
+                    e.text().to_string()
+                })
+                .unwrap();
+            assert_eq!(got, want, "Enter at the end of {text:?}");
+        }
+    }
+
+    /// Backspace after an empty item's marker, or at the start of a
+    /// continuation line, goes back to the end of the line above in one
+    /// press (taking the indent's text along on a continuation line); an
+    /// item with text still deletes one character.
+    #[gpui::test]
+    fn backspace_returns_from_an_empty_item_or_continuation(cx: &mut gpui::TestAppContext) {
+        let cases = [
+            ("- a\n- ", 6, "- a", 3),
+            ("1. a\n2. ", 8, "1. a", 4),
+            ("- [ ] a\n- [ ] ", 14, "- [ ] a", 7),
+            ("- a\n  ", 6, "- a", 3),
+            ("- a\n  more", 6, "- amore", 3),
+            ("- a\n- b", 6, "- a\n-b", 5),
+        ];
+        for (text, at, want, caret) in cases {
+            let window = cx.add_window(|window, cx| EditorState::new(window, cx).with_text(text));
+            let got = window
+                .update(cx, |e, window, cx| {
+                    e.move_to(at, cx);
+                    e.backspace(&super::Backspace, window, cx);
+                    (e.text().to_string(), e.cursor_offset())
+                })
+                .unwrap();
+            assert_eq!(
+                got,
+                (want.to_string(), caret),
+                "Backspace in {text:?} at {at}"
+            );
+        }
+    }
+
+    /// The real key path: Shift+Enter is bound, and typing `(` or `*` over a
+    /// selection wraps it (#228) instead of replacing it — `*` twice → bold.
+    #[gpui::test]
+    fn typing_a_pair_char_wraps_the_selection(cx: &mut gpui::TestAppContext) {
+        cx.update(super::bind_keys);
+        let window = cx.add_window(|window, cx| {
+            let e = EditorState::new(window, cx).with_text("say hello now");
+            e.focus(window, cx);
+            e
+        });
+        let select = |cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |e, _, _| e.selected_range = 4..9)
+                .unwrap();
+        };
+        let text = |cx: &mut gpui::TestAppContext| {
+            window.update(cx, |e, _, _| e.text().to_string()).unwrap()
+        };
+        select(cx);
+        cx.simulate_input(window.into(), "(");
+        assert_eq!(text(cx), "say (hello) now");
+        cx.simulate_input(window.into(), "[");
+        assert_eq!(
+            text(cx),
+            "say ([hello]) now",
+            "the inner text stays selected"
+        );
+
+        let window2 = cx.add_window(|window, cx| {
+            let e = EditorState::new(window, cx).with_text("make bold");
+            e.focus(window, cx);
+            e
+        });
+        window2
+            .update(cx, |e, _, _| e.selected_range = 5..9)
+            .unwrap();
+        cx.simulate_input(window2.into(), "**");
+        let got = window2.update(cx, |e, _, _| e.text().to_string()).unwrap();
+        assert_eq!(got, "make **bold**");
+
+        // Not a pairing char, or nothing selected: ordinary typing.
+        window2
+            .update(cx, |e, _, _| e.selected_range = 0..4)
+            .unwrap();
+        cx.simulate_input(window2.into(), "x");
+        let got = window2.update(cx, |e, _, _| e.text().to_string()).unwrap();
+        assert_eq!(got, "x **bold**");
+
+        window2.update(cx, |e, _, cx| e.move_to(1, cx)).unwrap();
+        cx.simulate_keystrokes(window2.into(), "shift-enter");
+        let got = window2.update(cx, |e, _, _| e.text().to_string()).unwrap();
+        assert_eq!(got, "x\n **bold**", "Shift+Enter is bound");
+    }
+
     #[gpui::test]
     fn arrow_down_leaves_the_last_row_of_a_wrapped_line(cx: &mut gpui::TestAppContext) {
         let line = "Some words that wrap around the editor width. ".repeat(40);
