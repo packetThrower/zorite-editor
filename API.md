@@ -119,7 +119,9 @@ still accepts plain typing and mouse input (those arrive via
 copy/paste, undo, bold/italic — is dead.
 
 The bound set (`cmd-*` and its `ctrl-*` twin are both bound, so the same table
-works on macOS, Windows, and Linux): backspace/delete/enter; arrows,
+works on macOS, Windows, and Linux): backspace/delete/enter;
+`shift-enter`/`ctrl-enter` a new line inside the list item (indented to the
+item's text, no new marker); arrows,
 home/end; `shift-` + any movement to extend the selection;
 `alt-left`/`alt-right` and `ctrl-left`/`ctrl-right` (± `shift`) word-wise;
 `alt-`/`ctrl-backspace` and `alt-`/`ctrl-delete` delete a word;
@@ -136,6 +138,10 @@ with none, the caret's line — a math block, table or code fence whole);
 (both treat blocks as the gutter grip drags them);
 `ctrl-cmd-space` character palette; `escape` dismisses the built-in
 right-click menus.
+
+Typing `*`, `` ` ``, `(`, `[` or `{` over a one-line selection wraps it in
+the pair (`*`/`` ` `` with themselves) and keeps the text selected, so `*`
+twice gives `**bold**`.
 
 ---
 

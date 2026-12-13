@@ -184,6 +184,8 @@ equivalent.
 | Keys | Action |
 | --- | --- |
 | typing, `backspace`, `delete`, `enter` | edit text |
+| `shift-enter` / `ctrl-enter` | new line inside the list item (no new marker, indented to the item's text) |
+| `*` `` ` `` `(` `[` `{` over a one-line selection | wrap it (`*` twice → `**bold**`) |
 | `←` `→` `↑` `↓`, `home`, `end` | move caret |
 | `alt-←` / `alt-→`, `ctrl-←` / `ctrl-→` | word left / right |
 | `alt-backspace` / `alt-delete`, `ctrl-backspace` / `ctrl-delete` | delete word left / right |
