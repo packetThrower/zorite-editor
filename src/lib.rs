@@ -8216,6 +8216,37 @@ mod tests {
         }
     }
 
+    /// Right after Shift+Enter, before anything is typed, the caret already
+    /// sits under the item's text — and typing doesn't move that edge.
+    #[gpui::test]
+    fn a_new_continuation_line_puts_the_caret_under_the_item_text(cx: &mut gpui::TestAppContext) {
+        for text in ["- item", "1. item", "- [ ] item", "- a\n  - item"] {
+            let window = painted_editor(text, cx);
+            window
+                .update(cx, |e, window, cx| {
+                    e.set_markdown_style(crate::markdown_syntax::tests::test_style(), cx);
+                    e.move_to(text.len(), cx);
+                    e.soft_newline(&super::SoftNewline, window, cx);
+                })
+                .unwrap();
+            paint(window, cx);
+            let x = |off: usize, cx: &mut gpui::TestAppContext| {
+                window
+                    .update(cx, |e, _, _| e.bounds_for_offset(off))
+                    .unwrap()
+                    .expect("painted")
+                    .left()
+            };
+            let caret_off = window.update(cx, |e, _, _| e.cursor_offset()).unwrap();
+            let item = x(text.rfind("item").unwrap(), cx);
+            let caret = x(caret_off, cx);
+            assert!(
+                (f32::from(item) - f32::from(caret)).abs() < 0.5,
+                "{text:?}: item text at {item:?}, caret at {caret:?}"
+            );
+        }
+    }
+
     /// Enter on a Shift+Enter continuation line opens the item's next
     /// sibling (same bullet / next number / new task box); a blank
     /// continuation line becomes that item. Outside a list, plain newline.

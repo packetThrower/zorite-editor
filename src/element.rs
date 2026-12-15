@@ -3542,7 +3542,7 @@ fn shape_document(
                 // text starts, not at the raw spaces' width.
                 let ws = line.len() - line.trim_start_matches([' ', '\t']).len();
                 let mut owner = None;
-                if ws > 0 && !line.trim().is_empty() {
+                if ws > 0 {
                     for k in (0..idx).rev() {
                         if lines[k].trim().is_empty() {
                             break;
