@@ -10,8 +10,8 @@ keywords = ["gpui", "editor", "markdown", "wysiwyg", "text-editor"]
 categories = ["gui", "text-editors"]
 
 [dependencies]
-# gpui ships on crates.io as the `gpui-pre` family; a caret spec so users aren't pinned to one snapshot.
-gpui = { package = "gpui-pre", version = "0.3.16" }
+# The official `gpui` crate; a caret spec so users aren't pinned to one patch release.
+gpui = "0.3"
 
 # Grapheme-cluster boundaries for cursor movement, so an emoji / combining mark
 # moves as a single unit (matches gpui's own input example).
@@ -31,9 +31,9 @@ gpui-bidi = "0.1.3"
 # crate alone has no app entry point in this setup — it's split into
 # `gpui_platform`, same as the host app).
 [dev-dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "0.3", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 # `#[gpui::test]` + a headless window, for the IME input-handler tests.
-gpui = { package = "gpui-pre", version = "0.3.16", features = ["test-support"] }
+gpui = { version = "0.3", features = ["test-support"] }
 
 # The demo wires the editor to the real OS spell checker (M6). Dev-only, so the
 # editor crate itself stays host-agnostic and free of any OS-FFI dependency.

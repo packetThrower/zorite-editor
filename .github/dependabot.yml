@@ -6,11 +6,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-    # gpui ships as weekly zed snapshots that can change its API; it moves by
+    # gpui is pre-1.0, so a minor release can change its API; it moves by
     # hand, in step with zorite and GPUI Kit.
     ignore:
-      - dependency-name: "gpui-pre"
-      - dependency-name: "gpui-pre-platform"
+      - dependency-name: "gpui"
+      - dependency-name: "gpui_platform"
     groups:
       cargo-minor:
         update-types: ["minor", "patch"]
