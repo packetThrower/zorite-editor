@@ -85,11 +85,10 @@ Published on [crates.io](https://crates.io/crates/zorite-editor):
 zorite-editor = "0.11"
 ```
 
-> **gpui version:** the crate depends on GPUI as published on crates.io — the
-> `gpui-pre` family, consumed under the name `gpui` (`gpui = { package = "gpui-pre",
-> version = "0.3" }`). Every `gpui-pre` release is a different Zed snapshot, so your
-> app must resolve to the **same** `gpui-pre` version as this crate (one gpui graph);
-> pin it in your `Cargo.lock` and move both together.
+> **gpui version:** the crate depends on the official
+> [`gpui`](https://crates.io/crates/gpui) crate (`gpui = "0.3"`). GPUI is pre-1.0, so
+> a minor release can change its API, and your app must resolve to the **same**
+> `gpui` version as this crate (one gpui graph); move both together.
 
 ## Quick start
 
